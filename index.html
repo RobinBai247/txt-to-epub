@@ -81,6 +81,60 @@ textarea:focus-visible {
 #status {
   min-height: 28px;
 }
+button {
+  padding: 10px 18px;
+  border: 1px solid #bba8d4;
+  border-radius: 10px;
+  background: #e8def5;
+  color: #49365f;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+button:hover {
+  background: #dccced;
+}
+
+button:focus-visible {
+  outline: 3px solid #a9c9b0;
+  outline-offset: 3px;
+}
+
+/* Keep chapter titles and their Remove buttons aligned. */
+#chapter-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid #e2dbea;
+}
+
+#chapter-list li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#chapter-list button {
+  flex-shrink: 0;
+  margin-left: 0;
+  padding: 5px 12px;
+  background: #e2efe4;
+  border-color: #bdd3c2;
+  color: #355c40;
+  font-size: 0.85rem;
+}
+
+#chapter-list button:hover {
+  background: #cfe3d3;
+}
+
+#structure-list p {
+  white-space: pre-wrap;
+}
+
   </style>
 </head>
 <body>
@@ -122,13 +176,29 @@ textarea:focus-visible {
   id="custom-titles"
   rows="4"
   placeholder="One title per line, e.g. 初遇"></textarea>
+<label for="custom-regex">Custom chapter patterns</label>
+<textarea
+  id="custom-regex"
+  rows="4"
+  placeholder="One regex per line, e.g. 【.+】"></textarea>
 
+<p>
+  Match complete lines. Do not include surrounding / delimiters.
+</p>
 <button id="detect-chapters" type="button">
   Detect chapters
 </button>
 
 <p id="chapter-status" role="status"></p>
 <ol id="chapter-list"></ol>
+<h2>Book structure</h2>
+
+<button id="preview-structure" type="button">
+  Preview book structure
+</button>
+
+<p id="structure-status" role="status"></p>
+<ol id="structure-list"></ol>
   <script>
   const fileInput = document.querySelector("#txt-file");
   const encodingSelect = document.querySelector("#encoding");
@@ -181,6 +251,7 @@ textarea:focus-visible {
   fileInput.addEventListener("change", readSelectedFile);
   encodingSelect.addEventListener("change", readSelectedFile);
   const customTitlesInput = document.querySelector("#custom-titles");
+const customRegexInput = document.querySelector("#custom-regex");
 const detectButton = document.querySelector("#detect-chapters");
 const chapterStatus = document.querySelector("#chapter-status");
 const chapterList = document.querySelector("#chapter-list");
@@ -188,6 +259,7 @@ const chapterList = document.querySelector("#chapter-list");
 let detectedChapters = [];
 
 function clearChapters() {
+  clearStructure();
   detectedChapters = [];
   chapterList.replaceChildren();
   chapterStatus.textContent = "";
@@ -203,19 +275,42 @@ function detectChapters() {
     return;
   }
 
-  // Custom titles: one per line, matched exactly after trimming.
+  // Exact titles: one title per line.
   const customTitles = new Set(
     customTitlesInput.value
       .split(/\r\n|\n|\r/)
       .map(title => title.trim())
-      .filter(title => title.length > 0)
+      .filter(Boolean)
   );
 
-  // Common numbered headings, such as 第一章 初遇 or 第12回.
+  // Regex patterns: one pattern per line.
+  const customPatterns = [];
+  const patternLines = customRegexInput.value.split(/\r\n|\n|\r/);
+
+  for (let index = 0; index < patternLines.length; index++) {
+    const pattern = patternLines[index].trim();
+
+    if (!pattern) {
+      continue;
+    }
+
+    try {
+      // Automatically require a complete-line match.
+      customPatterns.push(
+        new RegExp(`^(?:${pattern})$`, "u")
+      );
+    } catch (error) {
+      chapterStatus.textContent =
+        `Invalid regex on line ${index + 1}: ${error.message}`;
+      return;
+    }
+  }
+
+  // Examples: 第一章 初遇 / 第12回 / 第一章初遇
   const numberedHeading =
     /^第[零〇一二三四五六七八九十百千万两\d]+[章回节](?:[ \t　:：、.．·—-].*|[^\s，。！？；：、,.!?;:]{1,30})?$/u;
 
-  // Common special headings, with an optional subtitle.
+  // Examples: 序章 / 尾声 / 番外一 婚后日常
   const specialHeading =
     /^(?:序章|序言|前言|楔子|尾声|后记|终章|番外[零〇一二三四五六七八九十百千万两\d]*)(?:[ \t　:：、.．·—-].*)?$/u;
 
@@ -228,39 +323,165 @@ function detectChapters() {
       return;
     }
 
-    const isCustomTitle = customTitles.has(title);
-    const isDefaultTitle =
-      title.length <= 60 &&
-      (numberedHeading.test(title) || specialHeading.test(title));
+    const matchesExactTitle = customTitles.has(title);
 
-    if (isCustomTitle || isDefaultTitle) {
+    const matchesDefaultRule =
+      title.length <= 60 &&
+      (
+        numberedHeading.test(title) ||
+        specialHeading.test(title)
+      );
+
+    const matchesCustomPattern = customPatterns.some(
+      pattern => pattern.test(title)
+    );
+
+    if (
+      matchesExactTitle ||
+      matchesDefaultRule ||
+      matchesCustomPattern
+    ) {
       detectedChapters.push({
         title: title,
         lineIndex: index
       });
     }
   });
+    renderChapters();
+}
 
-  detectedChapters.forEach(chapter => {
+function renderChapters() {
+  clearStructure();
+  chapterList.replaceChildren();
+
+  detectedChapters.forEach((chapter, index) => {
     const item = document.createElement("li");
 
-    item.textContent =
+    const title = document.createElement("span");
+    title.textContent =
       `${chapter.title} — line ${chapter.lineIndex + 1}`;
 
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.textContent = "Remove";
+
+    removeButton.addEventListener("click", () => {
+      detectedChapters.splice(index, 1);
+      renderChapters();
+    });
+
+    item.append(title, removeButton);
     chapterList.append(item);
   });
 
   chapterStatus.textContent = detectedChapters.length
-    ? `Found ${detectedChapters.length} chapter headings. Review the list below.`
-    : "No chapter headings found. Try adding custom titles.";
+    ? `${detectedChapters.length} chapter headings selected.`
+    : "No chapter headings selected. Detect again or adjust your rules.";
 }
 
 detectButton.addEventListener("click", detectChapters);
 
-// Clear old results when the source or title rules change.
 fileInput.addEventListener("change", clearChapters);
 encodingSelect.addEventListener("change", clearChapters);
 customTitlesInput.addEventListener("input", clearChapters);
+customRegexInput.addEventListener("input", clearChapters);
+
+const structureButton = document.querySelector("#preview-structure");
+const structureStatus = document.querySelector("#structure-status");
+const structureList = document.querySelector("#structure-list");
+
+let bookSections = [];
+
+function clearStructure() {
+  bookSections = [];
+  structureList.replaceChildren();
+  structureStatus.textContent = "";
+}
+
+function buildBookSections() {
+  const text = preview.value;
+  const lines = text.split(/\r\n|\n|\r/);
+
+  const headings = [...detectedChapters].sort(
+    (a, b) => a.lineIndex - b.lineIndex
+  );
+
+  // No selected headings: preserve the complete text.
+  if (headings.length === 0) {
+    return [{
+      title: "Full text",
+      content: text
+    }];
+  }
+
+  const sections = [];
+
+  // Preserve any introduction before the first chapter.
+  const introduction = lines
+    .slice(0, headings[0].lineIndex)
+    .join("\n");
+
+  if (introduction.trim()) {
+    sections.push({
+      title: "Introduction",
+      content: introduction
+    });
+  }
+
+  headings.forEach((heading, index) => {
+    const nextHeading = headings[index + 1];
+    const endLine = nextHeading
+      ? nextHeading.lineIndex
+      : lines.length;
+
+    sections.push({
+      title: heading.title,
+      content: lines
+        .slice(heading.lineIndex + 1, endLine)
+        .join("\n")
+    });
+  });
+
+  return sections;
+}
+
+function previewBookStructure() {
+  clearStructure();
+
+  if (!preview.value.trim()) {
+    structureStatus.textContent = "Please load a TXT file first.";
+    return;
+  }
+
+  bookSections = buildBookSections();
+
+  bookSections.forEach(section => {
+    const item = document.createElement("li");
+
+    const heading = document.createElement("strong");
+    heading.textContent = section.title;
+
+    const excerpt = document.createElement("p");
+    const content = section.content.trim();
+
+    excerpt.textContent = content
+      ? content.slice(0, 100) + (content.length > 100 ? "…" : "")
+      : "(No body text in this section.)";
+
+    item.append(heading, excerpt);
+    structureList.append(item);
+  });
+
+  structureStatus.textContent =
+    `${bookSections.length} sections prepared.`;
+}
+
+structureButton.addEventListener("click", previewBookStructure);
+
+fileInput.addEventListener("change", clearStructure);
+encodingSelect.addEventListener("change", clearStructure);
+customTitlesInput.addEventListener("input", clearStructure);
+customRegexInput.addEventListener("input", clearStructure);
 </script>
 </body>
 </html>
