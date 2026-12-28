@@ -512,6 +512,214 @@ fileInput.addEventListener("change", clearStructure);
 encodingSelect.addEventListener("change", clearStructure);
 customTitlesInput.addEventListener("input", clearStructure);
 customRegexInput.addEventListener("input", clearStructure);
+const downloadButton = document.querySelector("#download-epub");
+const exportStatus = document.querySelector("#export-status");
+
+// Make text safe to insert into XML/XHTML.
+function escapeXml(value) {
+  return String(value)
+    .replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function makeXhtml(title, body) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:epub="http://www.idpf.org/2007/ops"
+      lang="zh" xml:lang="zh">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeXml(title)}</title>
+  <link rel="stylesheet" type="text/css" href="style.css" />
+</head>
+<body>
+${body}
+</body>
+</html>`;
+}
+
+async function downloadEpub() {
+  exportStatus.textContent = "";
+
+  if (!preview.value.trim()) {
+    exportStatus.textContent = "Please load a TXT file first.";
+    return;
+  }
+
+  if (typeof JSZip === "undefined") {
+    exportStatus.textContent =
+      "The ZIP library has not loaded. Check your connection and refresh.";
+    return;
+  }
+
+  const titleInput = document.querySelector("#book-title");
+  const authorInput = document.querySelector("#book-author");
+
+  const fileTitle = fileInput.files[0]?.name.replace(/\.txt$/i, "");
+
+  const bookTitle =
+    titleInput.value.trim() || fileTitle || "Untitled";
+
+  const author = authorInput.value.trim();
+
+  // Always rebuild from the current text and selected headings.
+  const sections = buildBookSections();
+
+  downloadButton.disabled = true;
+  exportStatus.textContent = "Building EPUB…";
+
+  try {
+    const zip = new JSZip();
+
+    // EPUB requires this to be the first, uncompressed entry.
+    zip.file("mimetype", "application/epub+zip", {
+      compression: "STORE"
+    });
+
+    zip.file("META-INF/container.xml", `<?xml version="1.0"?>
+<container version="1.0"
+  xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="EPUB/package.opf"
+      media-type="application/oebps-package+xml" />
+  </rootfiles>
+</container>`);
+
+    zip.file("EPUB/style.css", `
+body {
+  font-family: serif;
+  line-height: 1.8;
+  margin: 5%;
+}
+h1 {
+  font-size: 1.5em;
+  margin-bottom: 1.5em;
+}
+p {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  margin: 0 0 0.8em;
+}
+`);
+
+    const manifest = [];
+    const spine = [];
+    const navigation = [];
+
+    sections.forEach((section, index) => {
+      const id = `chapter-${index + 1}`;
+      const filename = `${id}.xhtml`;
+
+      // One source line becomes one paragraph.
+      // Empty lines remain visible as paragraph breaks.
+      const paragraphs = section.content
+        .split(/\r\n|\n|\r/)
+        .map(line => `<p>${line ? escapeXml(line) : "&#160;"}</p>`)
+        .join("\n");
+
+      const body = `
+<h1>${escapeXml(section.title)}</h1>
+${paragraphs}`;
+
+      zip.file(
+        `EPUB/${filename}`,
+        makeXhtml(section.title, body)
+      );
+
+      manifest.push(
+        `<item id="${id}" href="${filename}"
+          media-type="application/xhtml+xml" />`
+      );
+
+      spine.push(`<itemref idref="${id}" />`);
+
+      navigation.push(
+        `<li><a href="${filename}">${escapeXml(section.title)}</a></li>`
+      );
+    });
+
+    const navigationBody = `
+<nav epub:type="toc" id="toc">
+  <h1>目录</h1>
+  <ol>
+    ${navigation.join("\n")}
+  </ol>
+</nav>`;
+
+    zip.file(
+      "EPUB/nav.xhtml",
+      makeXhtml("目录", navigationBody)
+    );
+
+    const identifier = `urn:uuid:${crypto.randomUUID()}`;
+    const modified = new Date()
+      .toISOString()
+      .replace(/\.\d{3}Z$/, "Z");
+
+    const creator = author
+      ? `<dc:creator>${escapeXml(author)}</dc:creator>`
+      : "";
+
+    zip.file("EPUB/package.opf", `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf"
+         version="3.0"
+         unique-identifier="book-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="book-id">${identifier}</dc:identifier>
+    <dc:title>${escapeXml(bookTitle)}</dc:title>
+    <dc:language>zh</dc:language>
+    ${creator}
+    <meta property="dcterms:modified">${modified}</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml"
+      media-type="application/xhtml+xml" properties="nav" />
+    <item id="css" href="style.css" media-type="text/css" />
+    ${manifest.join("\n")}
+  </manifest>
+  <spine>
+    <itemref idref="nav" />
+    ${spine.join("\n")}
+  </spine>
+</package>`);
+
+    const blob = await zip.generateAsync({
+      type: "blob",
+      mimeType: "application/epub+zip",
+      compression: "DEFLATE"
+    });
+
+    const safeFilename = bookTitle
+      .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
+      .replace(/[. ]+$/g, "")
+      .slice(0, 100) || "book";
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = `${safeFilename}.epub`;
+
+    document.body.append(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+    exportStatus.textContent =
+      `EPUB generated with ${sections.length} sections.`;
+  } catch (error) {
+    exportStatus.textContent = `Export failed: ${error.message}`;
+  } finally {
+    downloadButton.disabled = false;
+  }
+}
+
+downloadButton.addEventListener("click", downloadEpub);
 </script>
 </body>
 </html>
