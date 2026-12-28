@@ -134,7 +134,23 @@ button:focus-visible {
 #structure-list p {
   white-space: pre-wrap;
 }
+details {
+  margin: 24px 0;
+  padding: 16px;
+  border: 1px solid #d8cce6;
+  border-radius: 12px;
+  background: #fcfaff;
+}
 
+summary {
+  cursor: pointer;
+  color: #655087;
+  font-weight: 600;
+}
+
+details[open] > summary {
+  margin-bottom: 18px;
+}
   </style>
 </head>
 <body>
@@ -163,14 +179,19 @@ button:focus-visible {
 
 <p id="status" role="status"></p>
 
-<label for="preview">Text preview</label>
-<textarea
-  id="preview"
-  rows="14"
-  readonly
-  placeholder="Your text will appear here."></textarea>
-  <h2>Chapters</h2>
+<details>
+  <summary>Text preview</summary>
 
+  <label for="preview">Book text</label>
+  <textarea
+    id="preview"
+    rows="14"
+    readonly
+    placeholder="Your text will appear here."></textarea>
+</details>
+  <h2>Chapters</h2>
+<details>
+  <summary>Custom chapter rules</summary>
 <label for="custom-titles">Custom chapter titles</label>
 <textarea
   id="custom-titles"
@@ -185,6 +206,7 @@ button:focus-visible {
 <p>
   Match complete lines. Do not include surrounding / delimiters.
 </p>
+</details>
 <button id="detect-chapters" type="button">
   Detect chapters
 </button>
@@ -199,6 +221,14 @@ button:focus-visible {
 
 <p id="structure-status" role="status"></p>
 <ol id="structure-list"></ol>
+<h2>Export</h2>
+
+<button id="download-epub" type="button">
+  Download EPUB
+</button>
+
+<p id="export-status" role="status"></p>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script>
   const fileInput = document.querySelector("#txt-file");
   const encodingSelect = document.querySelector("#encoding");
